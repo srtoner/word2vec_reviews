@@ -1,0 +1,66 @@
+from tqdm import tqdm, trange
+import torch
+from scipy.spatial.distance import cosine
+from gensim.models import KeyedVectors
+from torch.utils.data.dataloader import default_collate
+
+class GPUCollate:
+    def __init__(self, device):
+        self.device = device
+
+    def __call__(self, batch):
+        return tuple(x.to(self.device) for x in default_collate(batch))
+
+def get_neighbors(model, word_to_index, target_word):
+    """ 
+    Finds the top 10 most similar words to a target word
+    """
+    outputs = []
+    for word, index in tqdm(word_to_index.items(), total=len(word_to_index)):
+        similarity = compute_cosine_similarity(model, word_to_index, target_word, word)
+        result = {"word": word, "score": similarity}
+        outputs.append(result)
+
+    # Sort by highest scores
+    neighbors = sorted(outputs, key=lambda o: o['score'], reverse=True)
+    return neighbors[1:11]
+
+def compute_cosine_similarity(model, word_to_index, word_one, word_two, device):
+    '''
+    Computes the cosine similarity between the two words
+    '''
+    try:
+        word_one_index = word_to_index[word_one]
+        word_two_index = word_to_index[word_two]
+    except KeyError:
+        return 0
+
+    w1_idx = torch.LongTensor([word_one_index]).to(device)
+    w2_idx = torch.LongTensor([word_two_index]).to(device)
+    embedding_one = model.target_embeddings(w1_idx)
+    embedding_two = model.target_embeddings(w2_idx)
+    similarity = 1 - abs(float(cosine(embedding_one.cpu().detach().squeeze().numpy(),
+                                      embedding_two.cpu().detach().squeeze().numpy())))
+    return similarity
+
+
+
+def save(model, corpus, filename, device):
+    '''
+    Saves the model to the specified filename as a gensim KeyedVectors in the
+    text format so you can load it separately.
+    '''
+
+    # Creates an empty KeyedVectors with our embedding size
+    kv = KeyedVectors(vector_size=model.embedding_size)        
+    vectors = []
+    words = []
+    # Get the list of words/vectors in a consistent order
+    for index in trange(model.target_embeddings.num_embeddings):
+        word = corpus.index_to_word[index]
+        vectors.append(model.target_embeddings(torch.LongTensor([index]).to(device)).cpu().detach().numpy()[0])
+        words.append(word)
+
+    # Fills the KV object with our data in the right order
+    kv.add_vectors(words, vectors) 
+    kv.save_word2vec_format(filename, binary=False)
