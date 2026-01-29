@@ -1,30 +1,13 @@
 import numpy as np
-import torch
-
-import torch
 from collections import Counter
 import random
 from typing import List, Dict
 from numpy.typing import NDArray
 import logging
-
-# Sort of smart tokenization
 from nltk.tokenize import RegexpTokenizer
-
-# We'll use this to save our models
 
 logger = logging.getLogger(__name__)
 
-random.seed(1234)
-np.random.seed(1234)
-torch.manual_seed(1234)
-suffix = 'large'
-
-torch.set_default_dtype(torch.float32)
-
-# device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-kwargs = {'num_workers': 1, 'pin_memory': True} if device == "cuda:0" else {}
 
 class Corpus:
 

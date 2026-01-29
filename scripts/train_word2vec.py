@@ -2,7 +2,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 from torch.utils.data.dataloader import default_collate
-import pickle as pkl
+import pandas as pd
 import torch
 import torch.nn as nn
 
@@ -15,11 +15,24 @@ import logging
 
 from word2vec_reviews.word2vec import Word2Vec
 from word2vec_reviews.util import save, GPUCollate
-
-
+from word2vec_reviews.corpus import Corpus
+from word2vec_reviews.serialization import (
+    load_corpus_from_parquet,
+    load_training_data_from_npz
+)
 from torch.utils.tensorboard import SummaryWriter
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+def custom_collate(batch: List[Tuple[NDArray, NDArray, NDArray]]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Custom collate function to handle variable-length arrays from NPZ."""
+    target_words = torch.stack([torch.from_numpy(item[0].astype(np.int64)) for item in batch])
+    samples = torch.stack([torch.from_numpy(item[1].astype(np.int64)) for item in batch])
+    labels = torch.stack([torch.from_numpy(item[2].astype(np.float32)) for item in batch])
+    return target_words, samples, labels
+
 
 def train_model(
     model: Word2Vec, 
@@ -105,16 +118,13 @@ if __name__ == '__main__':
 
     # Keep: For reference if using non-cpu
 
-    collate_func = default_collate
+    collate_func = custom_collate
     logger.info(f"Running on device: {device}")
 
-    logger.info(f"Loading corpus from corpus{suffix}.pkl")
-    with open('corpus' + suffix + '.pkl', 'rb') as f:
-        corpus = pkl.load(f)
+    corpus = load_corpus_from_parquet(Path(f'corpus{suffix}.parquet'))
+    logger.info(f"Loaded corpus with {len(corpus.word_to_index)} unique tokens")
     
-    logger.info(f"Loading training data from training_data{suffix}.pkl")
-    with open('training_data' + suffix + '.pkl', 'rb') as f:
-        train_data = pkl.load(f)
+    train_data = load_training_data_from_npz(Path(f'training_data{suffix}.npz'))
     logger.info(f"Loaded {len(train_data)} training instances")
 
 
