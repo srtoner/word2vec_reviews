@@ -4,11 +4,16 @@ import torch
 import torch
 from collections import Counter
 import random
+from typing import List, Dict
+from numpy.typing import NDArray
+import logging
 
 # Sort of smart tokenization
 from nltk.tokenize import RegexpTokenizer
 
 # We'll use this to save our models
+
+logger = logging.getLogger(__name__)
 
 random.seed(1234)
 np.random.seed(1234)
@@ -20,42 +25,41 @@ torch.set_default_dtype(torch.float32)
 # device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 kwargs = {'num_workers': 1, 'pin_memory': True} if device == "cuda:0" else {}
-print("Running on: " + str(device))
 
 class Corpus:
 
-    def __init__(self):
+    def __init__(self) -> None:
 
-        self.tokenizer = RegexpTokenizer(r'\w+')
+        self.tokenizer: RegexpTokenizer = RegexpTokenizer(r'\w+')
 
-        self.prob_table = {}
+        self.prob_table: Dict[int, float] = {}
         
         # These state variables become populated with function calls
         #
         # 1. load_data()
         # 2. generate_negative_sampling_table()
 
-        self.word_to_index = {} # word to unique-id
-        self.index_to_word = {} # unique-id to word
+        self.word_to_index: Dict[str, int] = {} # word to unique-id
+        self.index_to_word: Dict[int, str] = {} # unique-id to word
 
         # How many times each word occurs in our data after filtering
-        self.word_counts = Counter()
+        self.word_counts: Counter[str] = Counter()
 
         # A utility data structure that lets us quickly sample "negative"
         # instances in a context. This table contains unique-ids
-        self.negative_sampling_table = []
+        self.negative_sampling_table: NDArray[np.int_] = np.array([], dtype=int)
         
         # The dataset we'll use for training, as a sequence of unique word ids
-        self.full_token_sequence_as_ids = None
-        self.unknown_token = '<UNK>'
+        self.full_token_sequence_as_ids: List[int] | None = None
+        self.unknown_token: str = '<UNK>'
         
-    def tokenize(self, text):
+    def tokenize(self, text: str) -> List[str]:
         '''
         Tokenize the document and returns a list of the tokens
         '''
         return self.tokenizer.tokenize(text)        
 
-    def load_data(self, file_name, min_token_freq):
+    def load_data(self, file_name: str, min_token_freq: int) -> None:
         '''
         Reads the data from the specified file as long long sequence of text
         (ignoring line breaks) and populates the data structures of this
@@ -63,12 +67,12 @@ class Corpus:
         '''
 
         # Read in the file and create a long sequence of tokens for learning
-        print('Reading data and tokenizing')
+        logger.info('Reading data and tokenizing')
 
         with open(file_name, 'r') as file:
             text = file.read() # ignore line breaks
 
-        print('Counting token frequencies')
+        logger.info('Counting token frequencies')
         tokens = self.tokenize(text)
 
         _V = Counter([t.lower() for t in tokens])
@@ -77,7 +81,7 @@ class Corpus:
         # token; update self.word_counts to be the number of times each word
         # occurs (including <UNK>)
         
-        print("Performing minimum thresholding")
+        logger.info(f"Performing minimum thresholding with min_token_freq={min_token_freq}")
 
         unk_count = 0
         for key, val in _V.items():
@@ -121,11 +125,9 @@ class Corpus:
 
         self.full_token_sequence_as_ids = subsampled_seq
 
-        print('Loaded all data from %s; saw %d tokens (%d unique)' \
-              % (file_name, len(self.full_token_sequence_as_ids),
-                 len(self.word_to_index)))
+        logger.info(f'Loaded all data from {file_name}; saw {len(self.full_token_sequence_as_ids)} tokens ({len(self.word_to_index)} unique)')
     
-    def generate_negative_samples(self, cur_context_word_id, num_samples):
+    def generate_negative_samples(self, cur_context_word_id: int, num_samples: int) -> List[int]:
         '''
         Randomly samples the specified number of negative samples from the lookup
         table and returns this list of IDs as a numpy array. As a performance
@@ -133,7 +135,7 @@ class Corpus:
         the current positive context word.
         '''
 
-        results = []
+        results: List[int] = []
         i = 0
 
         while i < num_samples:
@@ -144,14 +146,14 @@ class Corpus:
 
         return results  
     
-    def generate_negative_sampling_table(self, exp_power=0.75, table_size=1e6):
+    def generate_negative_sampling_table(self, exp_power: float = 0.75, table_size: float = 1e6) -> None:
         '''
         Generates a list data structure to randomly index into to 
         select a negative training example (i.e., a word that was *not* present in the context). 
-        '''       
+        '''
 
   
-        print("Generating sampling table")
+        logger.info(f"Generating negative sampling table with size {int(table_size)}")
         
         _N = sum([val for val in self.word_counts.values()])
         freq = np.array([val / _N for val in self.word_counts.values()])

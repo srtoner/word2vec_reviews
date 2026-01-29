@@ -3,19 +3,20 @@ import torch
 from scipy.spatial.distance import cosine
 from gensim.models import KeyedVectors
 from torch.utils.data.dataloader import default_collate
+from typing import List, Dict, Any, Tuple
 
 class GPUCollate:
-    def __init__(self, device):
-        self.device = device
+    def __init__(self, device: torch.device) -> None:
+        self.device: torch.device = device
 
-    def __call__(self, batch):
+    def __call__(self, batch: List[Any]) -> Tuple[torch.Tensor, ...]:
         return tuple(x.to(self.device) for x in default_collate(batch))
 
-def get_neighbors(model, word_to_index, target_word):
+def get_neighbors(model: torch.nn.Module, word_to_index: Dict[str, int], target_word: str) -> List[Dict[str, Any]]:
     """ 
     Finds the top 10 most similar words to a target word
     """
-    outputs = []
+    outputs: List[Dict[str, Any]] = []
     for word, index in tqdm(word_to_index.items(), total=len(word_to_index)):
         similarity = compute_cosine_similarity(model, word_to_index, target_word, word)
         result = {"word": word, "score": similarity}
@@ -25,7 +26,13 @@ def get_neighbors(model, word_to_index, target_word):
     neighbors = sorted(outputs, key=lambda o: o['score'], reverse=True)
     return neighbors[1:11]
 
-def compute_cosine_similarity(model, word_to_index, word_one, word_two, device):
+def compute_cosine_similarity(
+    model: torch.nn.Module, 
+    word_to_index: Dict[str, int], 
+    word_one: str, 
+    word_two: str, 
+    device: torch.device
+) -> float:
     '''
     Computes the cosine similarity between the two words
     '''
@@ -45,7 +52,7 @@ def compute_cosine_similarity(model, word_to_index, word_one, word_two, device):
 
 
 
-def save(model, corpus, filename, device):
+def save(model: torch.nn.Module, corpus: Any, filename: str, device: torch.device) -> None:
     '''
     Saves the model to the specified filename as a gensim KeyedVectors in the
     text format so you can load it separately.

@@ -3,9 +3,11 @@ import os
 import pickle
 import numpy as np
 from tqdm import tqdm
+from typing import List, Tuple
+from numpy.typing import NDArray
 
 
-def construct_corpus(data_path, suffix=''):
+def construct_corpus(data_path: str, suffix: str = '') -> Corpus:
     """Construct a Corpus object from text data located at data_path."""
     corpus = Corpus()
     
@@ -20,7 +22,11 @@ def construct_corpus(data_path, suffix=''):
     return corpus
 
 
-def construct_skipgram_training_data(corpus, training_data = None, suffix=''):
+def construct_skipgram_training_data(
+    corpus: Corpus, 
+    training_data: List[Tuple[NDArray[np.int_], NDArray[np.int_], NDArray[np.int_]]] | None = None, 
+    suffix: str = ''
+) -> List[Tuple[NDArray[np.int_], NDArray[np.int_], NDArray[np.int_]]]:
     """Construct a skipgram model training dataset from a Corpus object."""
 
     window_size = 2
