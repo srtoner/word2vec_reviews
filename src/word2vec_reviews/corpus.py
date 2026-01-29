@@ -110,21 +110,27 @@ class Corpus:
     def generate_negative_samples(self, cur_context_word_id: int, num_samples: int) -> List[int]:
         '''
         Randomly samples the specified number of negative samples from the lookup
-        table and returns this list of IDs as a numpy array. As a performance
-        improvement, avoid sampling a negative example that has the same ID as
-        the current positive context word.
+        table and returns this list of IDs. Excludes the current positive context word.
         '''
-
-        results: List[int] = []
-        i = 0
-
-        while i < num_samples:
-            neg_sample = np.random.choice(self.negative_sampling_table)
-            if neg_sample != cur_context_word_id:
-                i += 1
-                results.append(neg_sample)
-
-        return results  
+        # Sample extra to account for filtering, then deduplicate
+        oversample_factor = 1.2
+        samples = np.random.choice(
+            self.negative_sampling_table,
+            size=int(num_samples * oversample_factor)
+        )
+        
+        # Filter out the positive context word
+        filtered = samples[samples != cur_context_word_id]
+        
+        # If we don't have enough samples, sample more
+        while len(filtered) < num_samples:
+            additional = np.random.choice(
+                self.negative_sampling_table,
+                size=num_samples - len(filtered) + 5
+            )
+            filtered = np.concatenate([filtered, additional[additional != cur_context_word_id]])
+        
+        return filtered[:num_samples].tolist()  
     
     def generate_negative_sampling_table(self, exp_power: float = NEGATIVE_SAMPLING_POWER, table_size: float = NEGATIVE_SAMPLING_TABLE_SIZE) -> None:
         '''

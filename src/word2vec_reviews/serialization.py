@@ -53,13 +53,14 @@ def save_training_data_to_npz(
     training_data: List[Tuple[NDArray[np.int_], NDArray[np.int_], NDArray[np.int_]]], 
     filepath: str | Path
 ) -> None:
-    """Save training data to NPZ format (NumPy's native format for arrays)."""
+    """Save training data to NPZ format with proper dtypes for efficient loading."""
     filepath = Path(filepath).with_suffix('.npz')
     
-    # NPZ handles variable-length arrays naturally via object arrays
-    target_words = np.array([item[0] for item in training_data], dtype=object)
-    samples = np.array([item[1] for item in training_data], dtype=object)
-    labels = np.array([item[2] for item in training_data], dtype=object)
+    # Stack into 2D arrays with proper dtypes (no object dtype)
+    # All instances have same shape, so we can stack efficiently
+    target_words = np.stack([item[0].astype(np.int64) for item in training_data])
+    samples = np.stack([item[1].astype(np.int64) for item in training_data])
+    labels = np.stack([item[2].astype(np.float32) for item in training_data])
     
     np.savez_compressed(
         filepath,
@@ -77,8 +78,9 @@ def load_training_data_from_npz(
     if not filepath.exists():
         raise FileNotFoundError(f"Training data file not found: {filepath}")
     
-    data = np.load(filepath, allow_pickle=True)
+    data = np.load(filepath)
     
+    # Data is already properly typed, just convert to list of tuples
     return list(zip(
         data['target_words'],
         data['samples'],

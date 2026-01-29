@@ -27,10 +27,10 @@ logger = logging.getLogger(__name__)
 
 
 def custom_collate(batch: List[Tuple[NDArray, NDArray, NDArray]]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Custom collate function to handle variable-length arrays from NPZ."""
-    target_words = torch.stack([torch.from_numpy(item[0].astype(np.int64)) for item in batch])
-    samples = torch.stack([torch.from_numpy(item[1].astype(np.int64)) for item in batch])
-    labels = torch.stack([torch.from_numpy(item[2].astype(np.float32)) for item in batch])
+    """Custom collate function - now just converts numpy to torch (no dtype conversion needed)."""
+    target_words = torch.from_numpy(np.stack([item[0] for item in batch]))
+    samples = torch.from_numpy(np.stack([item[1] for item in batch]))
+    labels = torch.from_numpy(np.stack([item[2] for item in batch]))
     return target_words, samples, labels
 
 
