@@ -8,20 +8,19 @@ from nltk.tokenize import RegexpTokenizer
 
 logger = logging.getLogger(__name__)
 
+# Subsampling threshold for frequent words
+SUBSAMPLE_THRESHOLD = 1e-3
+# Power for negative sampling distribution
+NEGATIVE_SAMPLING_POWER = 0.75
+# Size of negative sampling lookup table
+NEGATIVE_SAMPLING_TABLE_SIZE = int(1e6)
+
 
 class Corpus:
 
     def __init__(self) -> None:
-
         self.tokenizer: RegexpTokenizer = RegexpTokenizer(r'\w+')
-
         self.prob_table: Dict[int, float] = {}
-        
-        # These state variables become populated with function calls
-        #
-        # 1. load_data()
-        # 2. generate_negative_sampling_table()
-
         self.word_to_index: Dict[str, int] = {} # word to unique-id
         self.index_to_word: Dict[int, str] = {} # unique-id to word
 
@@ -31,8 +30,6 @@ class Corpus:
         # A utility data structure that lets us quickly sample "negative"
         # instances in a context. This table contains unique-ids
         self.negative_sampling_table: NDArray[np.int_] = np.array([], dtype=int)
-        
-        # The dataset we'll use for training, as a sequence of unique word ids
         self.full_token_sequence_as_ids: List[int] | None = None
         self.unknown_token: str = '<UNK>'
         
@@ -40,7 +37,7 @@ class Corpus:
         '''
         Tokenize the document and returns a list of the tokens
         '''
-        return self.tokenizer.tokenize(text)        
+        return self.tokenizer.tokenize(text.lower())        
 
     def load_data(self, file_name: str, min_token_freq: int) -> None:
         '''
@@ -58,7 +55,7 @@ class Corpus:
         logger.info('Counting token frequencies')
         tokens = self.tokenize(text)
 
-        _V = Counter([t.lower() for t in tokens])
+        _V = Counter(tokens)
 
         # Replace all tokens below the min_token_frequency with an <UNK>
         # token; update self.word_counts to be the number of times each word
@@ -86,8 +83,8 @@ class Corpus:
 
         _N = sum([val for val in self.word_counts.values()])
         for word, idx in self.word_to_index.items():
-            self.prob_table[idx] = (np.sqrt(self.word_counts[word]/(_N *0.001)) + 1) * \
-                                   (_N *0.001) / max(self.word_counts[word], 1)
+            self.prob_table[idx] = (np.sqrt(self.word_counts[word]/(_N * SUBSAMPLE_THRESHOLD)) + 1) * \
+                                   (_N * SUBSAMPLE_THRESHOLD) / max(self.word_counts[word], 1)
                 
 
         # Process the list of tokens (after min-freq filtering) to fill
@@ -129,7 +126,7 @@ class Corpus:
 
         return results  
     
-    def generate_negative_sampling_table(self, exp_power: float = 0.75, table_size: float = 1e6) -> None:
+    def generate_negative_sampling_table(self, exp_power: float = NEGATIVE_SAMPLING_POWER, table_size: float = NEGATIVE_SAMPLING_TABLE_SIZE) -> None:
         '''
         Generates a list data structure to randomly index into to 
         select a negative training example (i.e., a word that was *not* present in the context). 

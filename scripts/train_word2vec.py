@@ -14,8 +14,7 @@ from numpy.typing import NDArray
 import logging
 
 from word2vec_reviews.word2vec import Word2Vec
-from word2vec_reviews.util import save, GPUCollate
-from word2vec_reviews.corpus import Corpus
+from word2vec_reviews.util import save, get_device, get_kwargs
 from word2vec_reviews.serialization import (
     load_corpus_from_parquet,
     load_training_data_from_npz
@@ -91,11 +90,14 @@ def train_model(
 
 if __name__ == '__main__':
     # Configure logging
+    log_dir = Path('logs')
+    log_dir.mkdir(exist_ok=True)
+    
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
         handlers=[
-            logging.FileHandler('train_word2vec.log'),
+            logging.FileHandler(log_dir / 'train_word2vec.log'),
             logging.StreamHandler()
         ]
     )
@@ -106,17 +108,13 @@ if __name__ == '__main__':
     np.random.seed(1234)
     torch.manual_seed(1234)
     suffix = '_v2'
-    save_pickle = True
     torch.set_default_dtype(torch.float32) # TODO: Remind why this is necessary, probably for MPS
 
     # Device argument to script
     # device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    # kwargs = {'num_workers': 1, 'pin_memory': True} if device == "cuda:0" else {}
-    # num_workers does not work with MPS (well, the multiprocessing overhead is prohibitive on mps)
-    kwargs = {'num_workers': 1, 'pin_memory': True} if device.type == "mps" else {}
 
-    # Keep: For reference if using non-cpu
+    device = get_device(use_gpu=True)
+    kwargs = get_kwargs(device)
 
     collate_func = custom_collate
     logger.info(f"Running on device: {device}")

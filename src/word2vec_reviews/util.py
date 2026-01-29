@@ -11,6 +11,29 @@ class GPUCollate:
 
     def __call__(self, batch: List[Any]) -> Tuple[torch.Tensor, ...]:
         return tuple(x.to(self.device) for x in default_collate(batch))
+    
+def get_device(use_gpu: bool = True) -> torch.device:
+    '''
+    Returns the appropriate torch device based on whether a GPU is available
+    and the user's preference.
+    '''
+    if use_gpu and torch.cuda.is_available():
+        return torch.device('cuda')
+    elif use_gpu and torch.backends.mps.is_available():
+        return torch.device('mps')
+    else:
+        return torch.device('cpu')
+    
+def get_kwargs(device: torch.device) -> Dict[str, Any]:
+    '''
+    Returns the appropriate kwargs for DataLoader based on the device type.
+    '''
+    if device.type == 'cuda':
+        return {'num_workers': 1, 'pin_memory': True}
+    elif device.type == 'mps':
+        return {'num_workers': 0}
+    else:
+        return {}
 
 def get_neighbors(model: torch.nn.Module, word_to_index: Dict[str, int], target_word: str) -> List[Dict[str, Any]]:
     """ 
@@ -18,7 +41,7 @@ def get_neighbors(model: torch.nn.Module, word_to_index: Dict[str, int], target_
     """
     outputs: List[Dict[str, Any]] = []
     for word, index in tqdm(word_to_index.items(), total=len(word_to_index)):
-        similarity = compute_cosine_similarity(model, word_to_index, target_word, word)
+        similarity = compute_cosine_similarity(model, word_to_index, target_word, word, device=model.target_embeddings.weight.device)
         result = {"word": word, "score": similarity}
         outputs.append(result)
 
@@ -54,8 +77,7 @@ def compute_cosine_similarity(
 
 def save(model: torch.nn.Module, corpus: Any, filename: str, device: torch.device) -> None:
     '''
-    Saves the model to the specified filename as a gensim KeyedVectors in the
-    text format so you can load it separately.
+    Saves the model to the specified filename as a gensim KeyedVectors in text format
     '''
 
     # Creates an empty KeyedVectors with our embedding size
