@@ -9,6 +9,9 @@ import torch.nn as nn
 from tqdm.auto import tqdm
 import random
 from torch import optim
+from typing import List, Tuple, Callable, Dict, Any
+from numpy.typing import NDArray
+import logging
 
 from word2vec_reviews.word2vec import Word2Vec
 from word2vec_reviews.util import save, GPUCollate
@@ -16,7 +19,19 @@ from word2vec_reviews.util import save, GPUCollate
 
 from torch.utils.tensorboard import SummaryWriter
 
-def train_model(model, train_data, loss_function, optimizer, device, n_epochs=2, loss_period=100, collate_func=default_collate, kwargs={}):
+logger = logging.getLogger(__name__)
+
+def train_model(
+    model: Word2Vec, 
+    train_data: List[Tuple[NDArray[np.int_], NDArray[np.int_], NDArray[np.int_]]], 
+    loss_function: nn.Module, 
+    optimizer: optim.Optimizer | None, 
+    device: torch.device, 
+    n_epochs: int = 2, 
+    loss_period: int = 100, 
+    collate_func: Callable = default_collate, 
+    kwargs: Dict[str, Any] = {}
+) -> Tuple[Word2Vec, List[float]]:
     loss_idx = 0
     loss_record = []
     model.train()
@@ -29,7 +44,9 @@ def train_model(model, train_data, loss_function, optimizer, device, n_epochs=2,
                 collate_fn=collate_func,
                 **kwargs)
 
+    logger.info(f"Starting training for {n_epochs} epochs")
     for epoch in tqdm(range(n_epochs)):
+        logger.info(f"Epoch {epoch + 1}/{n_epochs} started")
         loss_sum = 0
     
         for step, data in tqdm(enumerate(train_data)):
@@ -48,16 +65,27 @@ def train_model(model, train_data, loss_function, optimizer, device, n_epochs=2,
             if not step % loss_period and step:
                 writer.add_scalar("Loss", loss_sum, loss_idx)
                 loss_record.append(loss_sum)
+                logger.info(f"Step {step}, Loss: {loss_sum:.4f}")
 
                 loss_sum = 0
                 loss_idx += 1
 
+    logger.info("Training completed successfully")
     model.eval()
     return model, loss_record
 
 
 
 if __name__ == '__main__':
+    # Configure logging
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler('train_word2vec.log'),
+            logging.StreamHandler()
+        ]
+    )
 
     # TODO: Add arg parser for config, overriding default args
 
@@ -78,18 +106,23 @@ if __name__ == '__main__':
     # Keep: For reference if using non-cpu
 
     collate_func = default_collate
-    print("Running on: " + str(device))
+    logger.info(f"Running on device: {device}")
 
+    logger.info(f"Loading corpus from corpus{suffix}.pkl")
     with open('corpus' + suffix + '.pkl', 'rb') as f:
         corpus = pkl.load(f)
     
+    logger.info(f"Loading training data from training_data{suffix}.pkl")
     with open('training_data' + suffix + '.pkl', 'rb') as f:
         train_data = pkl.load(f)
+    logger.info(f"Loaded {len(train_data)} training instances")
 
 
     model = Word2Vec(len(corpus.word_to_index), 50)
+    logger.info(f"Created Word2Vec model with vocab size {len(corpus.word_to_index)} and embedding size 50")
     model, loss_record = train_model(model, train_data, loss_function = nn.BCELoss(), optimizer = None, device = device, n_epochs=2, loss_period=100, collate_func=collate_func, kwargs=kwargs)
 
-    print("Training complete.")
+    logger.info("Training complete. Saving model...")
 
     save(model, corpus, 'word2vec_model' + suffix, device)
+    logger.info(f"Model saved to word2vec_model{suffix}")
