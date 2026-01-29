@@ -12,6 +12,7 @@ from torch import optim
 from typing import List, Tuple, Callable, Dict, Any
 from numpy.typing import NDArray
 import logging
+import argparse
 
 from word2vec_reviews.word2vec import Word2Vec
 from word2vec_reviews.util import save, get_device, get_kwargs
@@ -39,7 +40,10 @@ def train_model(
     loss_function: nn.Module, 
     optimizer: optim.Optimizer | None, 
     device: torch.device, 
-    n_epochs: int = 2, 
+    n_epochs: int = 2,
+    batch_size: int = 512,
+    lr: float = 5e-3,
+    weight_decay: float = 1e-3,
     loss_period: int = 100, 
     collate_func: Callable = default_collate, 
     kwargs: Dict[str, Any] = {}
@@ -50,9 +54,8 @@ def train_model(
 
     model = model.to(device)
     writer = SummaryWriter()
-    # TODO: Override default optimizer params
-    optimizer = optim.AdamW(model.parameters(), lr = 5e-3, weight_decay = 1e-3)
-    train_data = DataLoader(train_data, batch_size=512, shuffle=True, 
+    optimizer = optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    train_data = DataLoader(train_data, batch_size=batch_size, shuffle=True, 
                 collate_fn=collate_func,
                 **kwargs)
 
@@ -86,9 +89,81 @@ def train_model(
     model.eval()
     return model, loss_record
 
+def parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Train Word2Vec model on prepared corpus data'
+    )
+    parser.add_argument(
+        '--suffix',
+        type=str,
+        default='_v2',
+        help='Suffix for input/output files (default: _v2)'
+    )
+
+    parser = argparse.ArgumentParser(
+        description='Train Word2Vec model on prepared corpus data'
+    )
+    parser.add_argument(
+        '--suffix',
+        type=str,
+        default='_v2',
+        help='Suffix for input/output files (default: _v2)'
+    )
+    parser.add_argument(
+        '--embedding-size',
+        type=int,
+        default=50,
+        help='Embedding dimension size (default: 50)'
+    )
+    parser.add_argument(
+        '--epochs',
+        type=int,
+        default=2,
+        help='Number of training epochs (default: 2)'
+    )
+    parser.add_argument(
+        '--batch-size',
+        type=int,
+        default=512,
+        help='Training batch size (default: 512)'
+    )
+    parser.add_argument(
+        '--lr',
+        type=float,
+        default=5e-3,
+        help='Learning rate (default: 5e-3)'
+    )
+    parser.add_argument(
+        '--weight-decay',
+        type=float,
+        default=1e-3,
+        help='Weight decay for optimizer (default: 1e-3)'
+    )
+    parser.add_argument(
+        '--loss-period',
+        type=int,
+        default=100,
+        help='Log loss every N steps (default: 100)'
+    )
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=1234,
+        help='Random seed for reproducibility (default: 1234)'
+    )
+    parser.add_argument(
+        '--cpu',
+        action='store_true',
+        help='Force CPU usage even if GPU is available'
+    )
+    
+    return parser.parse_args()
 
 
 if __name__ == '__main__':
+    
+    args = parse_arguments()
+    
     # Configure logging
     log_dir = Path('logs')
     log_dir.mkdir(exist_ok=True)
@@ -102,35 +177,57 @@ if __name__ == '__main__':
         ]
     )
 
-    # TODO: Add arg parser for config, overriding default args
+    # Set random seeds
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    torch.set_default_dtype(torch.float32)
 
-    random.seed(1234)
-    np.random.seed(1234)
-    torch.manual_seed(1234)
-    suffix = '_v2'
-    torch.set_default_dtype(torch.float32) # TODO: Remind why this is necessary, probably for MPS
-
-    # Device argument to script
-    # device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-
-    device = get_device(use_gpu=True)
+    # Setup device
+    device = get_device(use_gpu=not args.cpu)
     kwargs = get_kwargs(device)
 
     collate_func = custom_collate
     logger.info(f"Running on device: {device}")
+    logger.info(f"Training configuration: epochs={args.epochs}, batch_size={args.batch_size}, lr={args.lr}")
 
-    corpus = load_corpus_from_parquet(Path(f'corpus{suffix}.parquet'))
+    # Load data
+    corpus_file = Path(f'corpus{args.suffix}.parquet')
+    if not corpus_file.exists():
+        raise FileNotFoundError(
+            f"Corpus file not found: {corpus_file}. Run construct_corpus.py first."
+        )
+    
+    corpus = load_corpus_from_parquet(corpus_file)
     logger.info(f"Loaded corpus with {len(corpus.word_to_index)} unique tokens")
     
-    train_data = load_training_data_from_npz(Path(f'training_data{suffix}.npz'))
+    training_file = Path(f'training_data{args.suffix}.npz')
+    if not training_file.exists():
+        raise FileNotFoundError(
+            f"Training data not found: {training_file}. Run construct_corpus.py first."
+        )
+    
+    train_data = load_training_data_from_npz(training_file)
     logger.info(f"Loaded {len(train_data)} training instances")
 
+    # Create and train model
+    model = Word2Vec(len(corpus.word_to_index), args.embedding_size)
+    logger.info(f"Created Word2Vec model with vocab size {len(corpus.word_to_index)} and embedding size {args.embedding_size}")
+    
+    model, loss_record = train_model(
+        model,
+        train_data,
+        loss_function=nn.BCELoss(),
+        optimizer=None,
+        device=device,
+        n_epochs=args.epochs,
+        loss_period=args.loss_period,
+        collate_func=collate_func,
+        kwargs=kwargs
+    )
 
-    model = Word2Vec(len(corpus.word_to_index), 50)
-    logger.info(f"Created Word2Vec model with vocab size {len(corpus.word_to_index)} and embedding size 50")
-    model, loss_record = train_model(model, train_data, loss_function = nn.BCELoss(), optimizer = None, device = device, n_epochs=2, loss_period=100, collate_func=collate_func, kwargs=kwargs)
-
-    logger.info("Training complete. Saving model...")
-
-    save(model, corpus, 'word2vec_model' + suffix, device)
-    logger.info(f"Model saved to word2vec_model{suffix}")
+    # Save model
+    output_file = f'word2vec_model{args.suffix}'
+    logger.info(f"Training complete. Saving model to {output_file}...")
+    save(model, corpus, output_file, device)
+    logger.info(f"Model saved successfully")
