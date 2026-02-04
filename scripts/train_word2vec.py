@@ -1,10 +1,9 @@
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
-from torch.utils.data.dataloader import default_collate
-import pandas as pd
+from torch.utils.data import DataLoader, Dataset
 import torch
 import torch.nn as nn
+import gc
 
 from tqdm.auto import tqdm
 import random
@@ -26,8 +25,61 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
+class MultiFileBatchDataset(Dataset):
+    """Dataset that loads training data from multiple batch files on-demand."""
+    
+    def __init__(self, batch_files: List[Path]):
+        self.batch_files = batch_files
+        self.cumulative_sizes = []
+        self.total_size = 0
+        
+        # Calculate cumulative sizes without loading data
+        logger.info("Scanning batch files...")
+        for batch_file in batch_files:
+            data = np.load(batch_file, allow_pickle=True)
+            batch_size = len(data['target_words'])
+            self.total_size += batch_size
+            self.cumulative_sizes.append(self.total_size)
+        
+        logger.info(f"Total examples across {len(batch_files)} batches: {self.total_size:,}")
+        self._current_batch_idx = -1
+        self._current_batch_data = None
+    
+    def __len__(self) -> int:
+        return self.total_size
+    
+    def _load_batch(self, batch_idx: int) -> List[Tuple[NDArray, NDArray, NDArray]]:
+        """Load a specific batch file."""
+        if self._current_batch_idx != batch_idx:
+            # Free previous batch
+            if self._current_batch_data is not None:
+                del self._current_batch_data
+                gc.collect()
+            
+            # Load new batch
+            from word2vec_reviews.serialization import load_training_data_from_npz
+            self._current_batch_data = load_training_data_from_npz(self.batch_files[batch_idx])
+            self._current_batch_idx = batch_idx
+        
+        return self._current_batch_data
+    
+    def __getitem__(self, idx: int) -> Tuple[NDArray, NDArray, NDArray]:
+        # Find which batch file contains this index
+        batch_idx = 0
+        for i, cumsum in enumerate(self.cumulative_sizes):
+            if idx < cumsum:
+                batch_idx = i
+                break
+        
+
+        local_idx = idx if batch_idx == 0 else idx - self.cumulative_sizes[batch_idx - 1]
+        
+        batch_data = self._load_batch(batch_idx)
+        return batch_data[local_idx]
+
+
 def custom_collate(batch: List[Tuple[NDArray, NDArray, NDArray]]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Custom collate function - now just converts numpy to torch (no dtype conversion needed)."""
+    """Custom collate function - converts numpy to torch"""
     target_words = torch.from_numpy(np.stack([item[0] for item in batch]))
     samples = torch.from_numpy(np.stack([item[1] for item in batch]))
     labels = torch.from_numpy(np.stack([item[2] for item in batch]))
@@ -45,7 +97,7 @@ def train_model(
     lr: float = 5e-3,
     weight_decay: float = 1e-3,
     loss_period: int = 100, 
-    collate_func: Callable = default_collate, 
+    collate_func: Callable = custom_collate, 
     kwargs: Dict[str, Any] = {}
 ) -> Tuple[Word2Vec, List[float]]:
     loss_idx = 0
@@ -156,6 +208,11 @@ def parse_arguments() -> argparse.Namespace:
         action='store_true',
         help='Force CPU usage even if GPU is available'
     )
+    parser.add_argument(
+        '--batch-list',
+        type=str,
+        help='Path to file containing list of batch files (one per line) for memory-efficient loading'
+    )
     
     return parser.parse_args()
 
@@ -164,7 +221,6 @@ if __name__ == '__main__':
     
     args = parse_arguments()
     
-    # Configure logging
     log_dir = Path('logs')
     log_dir.mkdir(exist_ok=True)
     
@@ -177,13 +233,11 @@ if __name__ == '__main__':
         ]
     )
 
-    # Set random seeds
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     torch.set_default_dtype(torch.float32)
 
-    # Setup device
     device = get_device(use_gpu=not args.cpu)
     kwargs = get_kwargs(device)
 
@@ -191,7 +245,6 @@ if __name__ == '__main__':
     logger.info(f"Running on device: {device}")
     logger.info(f"Training configuration: epochs={args.epochs}, batch_size={args.batch_size}, lr={args.lr}")
 
-    # Load data
     corpus_file = Path(f'corpus{args.suffix}.parquet')
     if not corpus_file.exists():
         raise FileNotFoundError(
@@ -201,14 +254,34 @@ if __name__ == '__main__':
     corpus = load_corpus_from_parquet(corpus_file)
     logger.info(f"Loaded corpus with {len(corpus.word_to_index)} unique tokens")
     
-    training_file = Path(f'training_data{args.suffix}.npz')
-    if not training_file.exists():
-        raise FileNotFoundError(
-            f"Training data not found: {training_file}. Run construct_corpus.py first."
-        )
-    
-    train_data = load_training_data_from_npz(training_file)
-    logger.info(f"Loaded {len(train_data)} training instances")
+    # Load training data - either single file or batch list
+    if args.batch_list:
+        # Load from multiple batch files
+        batch_list_file = Path(args.batch_list)
+        if not batch_list_file.exists():
+            raise FileNotFoundError(f"Batch list file not found: {batch_list_file}")
+        
+        with open(batch_list_file, 'r') as f:
+            batch_files = [Path(line.strip()) for line in f if line.strip()]
+        
+        # Validate batch files exist
+        missing_files = [f for f in batch_files if not f.exists()]
+        if missing_files:
+            raise FileNotFoundError(f"Batch files not found: {missing_files}")
+        
+        logger.info(f"Loading training data from {len(batch_files)} batch files")
+        train_data = MultiFileBatchDataset(batch_files)
+        logger.info(f"Loaded {len(train_data):,} training instances (lazy loading)")
+    else:
+        # All of training data fit in memory, only one file
+        training_file = Path(f'training_data{args.suffix}.npz')
+        if not training_file.exists():
+            raise FileNotFoundError(
+                f"Training data not found: {training_file}. Run construct_corpus.py first."
+            )
+        
+        train_data = load_training_data_from_npz(training_file)
+        logger.info(f"Loaded {len(train_data)} training instances")
 
     # Create and train model
     model = Word2Vec(len(corpus.word_to_index), args.embedding_size)
