@@ -72,10 +72,11 @@ class Corpus:
         
         self.word_counts[self.unknown_token] = unk_count
 
-        # Create the mappings from word to unique integer ID and the reverse mapping.
-        self.word_to_index = {word:idx for idx, word in enumerate(self.word_counts.keys())}
-        self.index_to_word = {idx:word for word, idx in self.word_to_index.items()}
-        self.index_to_word[-1] = self.unknown_token
+        # Create mappings in frequency order (most common first) for gensim compatibility
+        # Sort by frequency descending, then alphabetically for ties
+        sorted_words = sorted(self.word_counts.items(), key=lambda x: (-x[1], x[0]))
+        self.word_to_index = {word: idx for idx, (word, _) in enumerate(sorted_words)}
+        self.index_to_word = {idx: word for word, idx in self.word_to_index.items()}
         
         # Compute the probability of keeping any token of a word in subsampling. 
         # Subsampling avoids having the training data be filled with many overly common words
