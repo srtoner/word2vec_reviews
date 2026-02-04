@@ -4,6 +4,9 @@ from scipy.spatial.distance import cosine
 from gensim.models import KeyedVectors
 from torch.utils.data.dataloader import default_collate
 from typing import List, Dict, Any, Tuple
+import logging
+
+logger = logging.getLogger(__name__)
 
 class GPUCollate:
     def __init__(self, device: torch.device) -> None:
@@ -77,19 +80,20 @@ def compute_cosine_similarity(
 
 def save(model: torch.nn.Module, corpus: Any, filename: str, device: torch.device) -> None:
     '''
-    Saves the model to the specified filename as a gensim KeyedVectors in text format
+    Saves the model as gensim KeyedVectors with words in frequency order.
     '''
-
-    # Creates an empty KeyedVectors with our embedding size
-    kv = KeyedVectors(vector_size=model.embedding_size)        
-    vectors = []
+    kv = KeyedVectors(vector_size=model.embedding_size)
+    
+    # Build list sorted by corpus frequency order (already in index order)
     words = []
-    # Get the list of words/vectors in a consistent order
-    for index in trange(model.target_embeddings.num_embeddings):
+    vectors = []
+    
+    for index in trange(model.target_embeddings.num_embeddings, desc="Saving embeddings"):
         word = corpus.index_to_word[index]
-        vectors.append(model.target_embeddings(torch.LongTensor([index]).to(device)).cpu().detach().numpy()[0])
+        vector = model.target_embeddings(torch.LongTensor([index]).to(device)).cpu().detach().numpy()[0]
         words.append(word)
-
-    # Fills the KV object with our data in the right order
-    kv.add_vectors(words, vectors) 
+        vectors.append(vector)
+    
+    kv.add_vectors(words, vectors)
     kv.save_word2vec_format(filename, binary=False)
+    logger.info(f"Saved {len(words)} word vectors to {filename}")
