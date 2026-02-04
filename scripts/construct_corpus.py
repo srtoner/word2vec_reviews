@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import List, Tuple
 from numpy.typing import NDArray
 import argparse
+import gc
 
+import logging
+
+logger = logging.getLogger(__name__)
 
 def construct_corpus(data_path: str, suffix: str = '', min_token_freq: int = 2) -> Corpus:
     """Construct a Corpus object from text data located at data_path."""
@@ -26,15 +30,24 @@ def construct_corpus(data_path: str, suffix: str = '', min_token_freq: int = 2) 
     return corpus
 
 
-def construct_skipgram_training_data(
+def construct_skipgram_training_data_batched(
     corpus: Corpus,
+    output_prefix: str,
     window_size: int = 2,
-    num_negative_samples: int = 2
-) -> List[Tuple[NDArray[np.int_], NDArray[np.int_], NDArray[np.int_]]]:
-    """Construct a skipgram model training dataset from a Corpus object."""
+    num_negative_samples: int = 2,
+    batch_size: int = 50_000
+) -> List[Path]:
+    """Construct training data in batches, saving each batch to disk immediately.
+    
+    Returns list of batch file paths for later loading during training.
+    """
     max_context = 2 * window_size
-    training_data: List[Tuple[NDArray[np.int_], NDArray[np.int_], NDArray[np.int_]]] = []
+    current_batch: List[Tuple[NDArray[np.int_], NDArray[np.int_], NDArray[np.int_]]] = []
     input_seq = corpus.full_token_sequence_as_ids
+    batch_files: List[Path] = []
+    batch_num = 0
+    
+    logger.info(f'Building training data in batches of {batch_size:,}')
     
     for i in tqdm(range(len(input_seq)), desc="Building training data"):
         target_word = [input_seq[i]]
@@ -66,13 +79,36 @@ def construct_skipgram_training_data(
             samples.extend(corpus.generate_negative_samples(sample, num_negative_samples))
             labels.extend([0.0] * num_negative_samples)
 
-        training_data.append((
+        current_batch.append((
             np.array(target_word, dtype=np.int32),
             np.array(samples, dtype=np.int32),
             np.array(labels, dtype=np.int32)
         ))
+
+        # Save batch when full
+        if len(current_batch) >= batch_size:
+            batch_file = Path(f'{output_prefix}_batch_{batch_num:04d}.npz')
+            save_training_data_to_npz(current_batch, batch_file)
+            batch_files.append(batch_file)
+            logger.info(f'Saved batch {batch_num} ({len(current_batch):,} examples) to {batch_file}')
+            
+            # Free memory
+            del current_batch
+            gc.collect()
+            current_batch = []
+            batch_num += 1
     
-    return training_data
+    # Save final partial batch
+    if current_batch:
+        batch_file = Path(f'{output_prefix}_batch_{batch_num:04d}.npz')
+        save_training_data_to_npz(current_batch, batch_file)
+        batch_files.append(batch_file)
+        logger.info(f'Saved final batch {batch_num} ({len(current_batch):,} examples) to {batch_file}')
+        del current_batch
+        gc.collect()
+    
+    logger.info(f'Generated {len(batch_files)} batch files')
+    return batch_files
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -122,25 +158,38 @@ if __name__ == '__main__':
     if not data_path.exists():
         raise FileNotFoundError(f"Data file not found: {data_path}")
     
-    # Build or load corpus
     corpus_file = Path(f'corpus{args.suffix}.parquet')
     if args.force_rebuild and corpus_file.exists():
         corpus_file.unlink()
-        print(f"Removed existing corpus file: {corpus_file}")
+        logger.info(f"Removed existing corpus file: {corpus_file}")
     
     corpus = construct_corpus(str(data_path), suffix=args.suffix)
     save_corpus_to_parquet(corpus, corpus_file)
-    print(f"Saved corpus to {corpus_file}")
-    print(f"  Vocabulary size: {len(corpus.word_to_index)}")
-    print(f"  Token count: {len(corpus.full_token_sequence_as_ids)}")
+    logger.info(f"Saved corpus to {corpus_file}")
+    logger.info(f"  Vocabulary size: {len(corpus.word_to_index)}")
+    logger.info(f"  Token count: {len(corpus.full_token_sequence_as_ids)}")
     
-    # Build training data
-    training_data = construct_skipgram_training_data(
+    batch_prefix = f'training_data{args.suffix}'
+    batch_files = construct_skipgram_training_data_batched(
         corpus,
+        output_prefix=batch_prefix,
         window_size=args.window_size,
-        num_negative_samples=args.num_negative_samples
+        num_negative_samples=args.num_negative_samples,
+        batch_size=50_000 
     )
-    training_file = Path(f'training_data{args.suffix}.npz')
-    save_training_data_to_npz(training_data, training_file)
-    print(f"Saved training data to {training_file}")
-    print(f"  Training instances: {len(training_data)}")
+    
+    logger.info(f"\nSaved {len(batch_files)} training data batches:")
+    total_examples = 0
+    for batch_file in batch_files:
+        batch_data = np.load(batch_file, allow_pickle=True)
+        batch_size = len(batch_data['target_words'])
+        total_examples += batch_size
+        logger.info(f"  {batch_file.name}: {batch_size:,} examples")
+    logger.info(f"  Total training instances: {total_examples:,}")
+    
+    batch_list_file = Path(f'{batch_prefix}_batches.txt')
+    with open(batch_list_file, 'w') as f:
+        for batch_file in batch_files:
+            f.write(f"{batch_file}\n")
+    logger.info(f"\nBatch list saved to: {batch_list_file}")
+    logger.info("Use this file with train_word2vec.py --batch-list flag")
